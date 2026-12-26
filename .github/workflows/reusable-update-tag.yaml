@@ -3,14 +3,9 @@ name: Update App Image Tag
 on:
   workflow_call:
     inputs:
-      runs_on:
-        default: ubuntu-latest
-        type: string
       app_name:
         description: Default workload name
         required: true
-        type: string
-      image_tag:
         type: string
       target_repository:
         required: true
@@ -18,10 +13,15 @@ on:
       manifest_path:
         required: true
         type: string
-      image_repository:
+      runs_on:
+        default: ubuntu-latest
         type: string
       container_name:
         description: Defaults to app_name
+        type: string
+      image_repository:
+        type: string
+      image_tag:
         type: string
       updates:
         description: "Newline-separated container|repository|tag updates. Use workload/container to override app_name."
@@ -77,8 +77,10 @@ jobs:
           selector='select((.kind == "Deployment" or .kind == "Job") and .metadata.name == strenv(WORKLOAD))
             | .spec.template.spec.containers[] | select(.name == strenv(NAME)).image'
           export WORKLOAD NAME IMAGE
-          while IFS='|' read -r target repo tag extra; do
-            [[ -z "$target$repo$tag$extra" ]] && continue
+          updated=0
+          while IFS= read -r line; do
+            [[ "$line" =~ ^[[:space:]]*$ ]] && continue
+            IFS='|' read -r target repo tag extra <<< "$line"
             [[ "$target" =~ ^([a-zA-Z0-9_-]+/)?[a-zA-Z0-9_-]+$ ]] || fail "Invalid workload/container"
             [[ "$repo" =~ ^ghcr\.io/[a-zA-Z0-9._/-]+$ ]] || fail "Invalid GHCR repository"
             [[ "$tag" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ && -z "$extra" ]] || fail "Invalid image tag"
@@ -90,8 +92,9 @@ jobs:
             matches=$(yq -N "$selector" "$MANIFEST" | wc -l)
             [[ "$matches" -eq 1 ]] || fail "Expected one match for $WORKLOAD/$NAME"
             yq -i "($selector) = strenv(IMAGE)" "$MANIFEST"
+            updated=$((updated + 1))
           done <<< "${UPDATES:-$CONTAINER|$REPOSITORY|$TAG}"
-          [[ -n "$IMAGE" ]] || fail "No updates supplied"
+          ((updated > 0)) || fail "No updates supplied"
 
       - name: Commit and push
         run: |
