@@ -71,7 +71,7 @@ jobs:
         run: |
           fail() { echo "::error::$1" >&2; exit 1; }
           [[ "$APP" =~ ^[a-zA-Z0-9_-]+$ ]] || fail "Invalid app_name"
-          [[ "$MANIFEST" =~ ^platform/([a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+\.ya?ml$ ]] || fail "Invalid manifest_path"
+          [[ "$MANIFEST" =~ ^([a-zA-Z0-9._-]+/)*[a-zA-Z0-9._-]+\.ya?ml$ && ! "$MANIFEST" =~ (^|/)\.\.?(/|$) ]] || fail "Invalid manifest_path"
           [[ -f "$MANIFEST" ]] || fail "Manifest not found"
 
           selector='select((.kind == "Deployment" or .kind == "Job") and .metadata.name == strenv(WORKLOAD))
