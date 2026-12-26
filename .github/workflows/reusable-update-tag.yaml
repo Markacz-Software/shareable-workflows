@@ -3,14 +3,9 @@ name: Update App Image Tag
 on:
   workflow_call:
     inputs:
-      runs_on:
-        default: ubuntu-latest
-        type: string
       app_name:
         description: Default workload name
         required: true
-        type: string
-      image_tag:
         type: string
       target_repository:
         required: true
@@ -18,10 +13,15 @@ on:
       manifest_path:
         required: true
         type: string
-      image_repository:
+      runs_on:
+        default: ubuntu-latest
         type: string
       container_name:
         description: Defaults to app_name
+        type: string
+      image_repository:
+        type: string
+      image_tag:
         type: string
       updates:
         description: "Newline-separated container|repository|tag updates. Use workload/container to override app_name."
@@ -48,18 +48,19 @@ jobs:
 
       - name: Install yq
         env:
-          YQ_VERSION: v4.52.4
+          YQ_VERSION: v4.55.1
         run: |
           case "$(uname -m)" in
-            x86_64) YQ_ARCH=amd64; YQ_SHA256=0c4d965ea944b64b8fddaf7f27779ee3034e5693263786506ccd1c120f184e8c ;;
-            aarch64|arm64) YQ_ARCH=arm64; YQ_SHA256=4c2cc022a129be5cc1187959bb4b09bebc7fb543c5837b93001c68f97ce39a5d ;;
-            *) echo "ERROR: unsupported runner architecture: $(uname -m)"; exit 1 ;;
+            x86_64) YQ_ARCH=amd64; YQ_SHA256=6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9 ;;
+            aarch64|arm64) YQ_ARCH=arm64; YQ_SHA256=69d0349df0e6b6bcedc7261d4672c09169505fbbbce277e4a20dcec8ee7580e9 ;;
+            *) echo "::error::Unsupported runner architecture: $(uname -m)" >&2; exit 1 ;;
           esac
-          mkdir -p "$HOME/.local/bin"
-          wget -qO "$HOME/.local/bin/yq" "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_${YQ_ARCH}"
-          echo "$YQ_SHA256  $HOME/.local/bin/yq" | sha256sum -c -
-          chmod +x "$HOME/.local/bin/yq"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          bin_dir="${RUNNER_TEMP:-/tmp}/bin"
+          mkdir -p "$bin_dir"
+          wget -qO "$bin_dir/yq" "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_${YQ_ARCH}"
+          echo "$YQ_SHA256  $bin_dir/yq" | sha256sum -c -
+          chmod +x "$bin_dir/yq"
+          echo "$bin_dir" >> "$GITHUB_PATH"
 
       - name: Update images
         env:
@@ -70,14 +71,16 @@ jobs:
         run: |
           fail() { echo "::error::$1" >&2; exit 1; }
           [[ "$APP" =~ ^[a-zA-Z0-9_-]+$ ]] || fail "Invalid app_name"
-          [[ "$MANIFEST" =~ ^platform/([a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+\.ya?ml$ ]] || fail "Invalid manifest_path"
+          [[ "$MANIFEST" =~ ^([a-zA-Z0-9._-]+/)*[a-zA-Z0-9._-]+\.ya?ml$ && ! "$MANIFEST" =~ (^|/)\.\.?(/|$) ]] || fail "Invalid manifest_path"
           [[ -f "$MANIFEST" ]] || fail "Manifest not found"
 
           selector='select((.kind == "Deployment" or .kind == "Job") and .metadata.name == strenv(WORKLOAD))
             | .spec.template.spec.containers[] | select(.name == strenv(NAME)).image'
           export WORKLOAD NAME IMAGE
-          while IFS='|' read -r target repo tag extra; do
-            [[ -z "$target$repo$tag$extra" ]] && continue
+          updated=0
+          while IFS= read -r line; do
+            [[ "$line" =~ ^[[:space:]]*$ ]] && continue
+            IFS='|' read -r target repo tag extra <<< "$line"
             [[ "$target" =~ ^([a-zA-Z0-9_-]+/)?[a-zA-Z0-9_-]+$ ]] || fail "Invalid workload/container"
             [[ "$repo" =~ ^ghcr\.io/[a-zA-Z0-9._/-]+$ ]] || fail "Invalid GHCR repository"
             [[ "$tag" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ && -z "$extra" ]] || fail "Invalid image tag"
@@ -89,8 +92,9 @@ jobs:
             matches=$(yq -N "$selector" "$MANIFEST" | wc -l)
             [[ "$matches" -eq 1 ]] || fail "Expected one match for $WORKLOAD/$NAME"
             yq -i "($selector) = strenv(IMAGE)" "$MANIFEST"
+            updated=$((updated + 1))
           done <<< "${UPDATES:-$CONTAINER|$REPOSITORY|$TAG}"
-          [[ -n "$IMAGE" ]] || fail "No updates supplied"
+          ((updated > 0)) || fail "No updates supplied"
 
       - name: Commit and push
         run: |
